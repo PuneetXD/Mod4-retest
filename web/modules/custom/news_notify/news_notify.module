@@ -1,0 +1,120 @@
+<?php
+
+use Drupal\Core\Entity\EntityInterface;
+use Drupal\node\NodeInterface;
+
+/**
+ * @file
+ * News Notify module.
+ *
+ * Sends an email to the site admin when a News node is created or updated.
+ */
+
+/**
+ * Implements hook_entity_insert().
+ */
+function news_notify_entity_insert(EntityInterface $entity): void {
+  _news_notify_send($entity, 'created');
+}
+
+/**
+ * Implements hook_entity_update().
+ */
+function news_notify_entity_update(EntityInterface $entity): void {
+  _news_notify_send($entity, 'updated');
+}
+
+/**
+ * Send email to admin when News is created/updated.
+ */
+function _news_notify_send(EntityInterface $entity, string $action): void {
+  // Only fire for News content type.
+  if (!$entity instanceof NodeInterface || $entity->bundle() !== 'news') {
+    return;
+  }
+
+  // Get admin email from site config.
+  $admin_email = \Drupal::config('system.site')->get('mail');
+  if (empty($admin_email)) {
+    \Drupal::logger('news_notify')->error('No admin email configured in site settings.');
+    return;
+  }
+
+  // Build subject + body.
+  $url = $entity->toUrl('canonical', ['absolute' => TRUE])->toString();
+  $subject = sprintf('News %s: %s', $action, $entity->label());
+  $body = "Hello Admin,\n\n"
+    . "A News page was {$action}.\n\n"
+    . "Title: {$entity->label()}\n"
+    . "URL: {$url}\n";
+
+  // Log attempt.
+  \Drupal::logger('news_notify')->notice('Sending @action notification for "@title" to @mail', [
+    '@action' => $action,
+    '@title' => $entity->label(),
+    '@mail' => $admin_email,
+  ]);
+
+  // Send mail.
+  $result = \Drupal::service('plugin.manager.mail')->mail(
+    'news_notify',
+    'news_update',
+    $admin_email,
+    \Drupal::languageManager()->getDefaultLanguage()->getId(),
+    ['subject' => $subject, 'message' => $body],
+    NULL,
+    TRUE
+  );
+
+  if (empty($result['result'])) {
+    \Drupal::logger('news_notify')->error('Failed to send mail to @mail', ['@mail' => $admin_email]);
+  }
+}
+/**
+ * Implements hook_form_FORM_ID_alter().
+ *
+ * Add custom validation to Editor node form.
+ */
+function news_notify_form_node_editor_form_alter(array &$form, \Drupal\Core\Form\FormStateInterface $form_state): void {
+  $form['#validate'][] = 'news_notify_editor_validate_unique_category';
+}
+
+/**
+ * Validate unique Category head on Editor nodes.
+ */
+function news_notify_editor_validate_unique_category(array &$form, \Drupal\Core\Form\FormStateInterface $form_state): void {
+  /** @var \Drupal\node\NodeInterface $node */
+  $node = $form_state->getFormObject()->getEntity();
+
+  // Only validate for Editor content type.
+  if ($node->bundle() !== 'editor') {
+    return;
+  }
+
+  $category_target_id = $form_state->getValue('field_category_head')[0]['target_id'] ?? NULL;
+  if (!$category_target_id) {
+    return;
+  }
+
+  // Query for other Editors using the same category.
+  $query = \Drupal::entityTypeManager()->getStorage('node')->getQuery()
+    ->condition('type', 'editor')
+    ->condition('field_category_head', $category_target_id);
+
+  // Exclude current node if editing.
+  if (!$node->isNew()) {
+    $query->condition('nid', $node->id(), '<>');
+  }
+
+  $nids = $query->range(0, 1)->execute();
+
+  if (!empty($nids)) {
+    $existing = \Drupal::entityTypeManager()->getStorage('node')->load(reset($nids));
+    $name = $existing ? $existing->label() : 'another editor';
+    $form_state->setErrorByName('field_category_head',
+      t("this category’s head in charge is @name, either update his category or select any other category from the list", [
+        '@name' => $name,
+      ])
+    );
+  }
+}
