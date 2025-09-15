@@ -1,13 +1,19 @@
 <?php
 
+/**
+ * @file
+ */
+
 use Drupal\Core\Entity\EntityInterface;
 use Drupal\node\NodeInterface;
+use Drupal\Core\Form\FormStateInterface;
 
 /**
  * @file
  * News Notify module.
  *
- * Sends an email to the site admin when a News node is created or updated.
+ * - Sends an email to the site admin when a News node is created/updated.
+ * - Ensures only one Editor can be assigned per Category.
  */
 
 /**
@@ -28,7 +34,6 @@ function news_notify_entity_update(EntityInterface $entity): void {
  * Send email to admin when News is created/updated.
  */
 function _news_notify_send(EntityInterface $entity, string $action): void {
-  // Only fire for News content type.
   if (!$entity instanceof NodeInterface || $entity->bundle() !== 'news') {
     return;
   }
@@ -40,7 +45,6 @@ function _news_notify_send(EntityInterface $entity, string $action): void {
     return;
   }
 
-  // Build subject + body.
   $url = $entity->toUrl('canonical', ['absolute' => TRUE])->toString();
   $subject = sprintf('News %s: %s', $action, $entity->label());
   $body = "Hello Admin,\n\n"
@@ -48,14 +52,12 @@ function _news_notify_send(EntityInterface $entity, string $action): void {
     . "Title: {$entity->label()}\n"
     . "URL: {$url}\n";
 
-  // Log attempt.
   \Drupal::logger('news_notify')->notice('Sending @action notification for "@title" to @mail', [
     '@action' => $action,
     '@title' => $entity->label(),
     '@mail' => $admin_email,
   ]);
 
-  // Send mail.
   $result = \Drupal::service('plugin.manager.mail')->mail(
     'news_notify',
     'news_update',
@@ -70,23 +72,23 @@ function _news_notify_send(EntityInterface $entity, string $action): void {
     \Drupal::logger('news_notify')->error('Failed to send mail to @mail', ['@mail' => $admin_email]);
   }
 }
+
 /**
  * Implements hook_form_FORM_ID_alter().
  *
  * Add custom validation to Editor node form.
  */
-function news_notify_form_node_editor_form_alter(array &$form, \Drupal\Core\Form\FormStateInterface $form_state): void {
+function news_notify_form_node_editor_form_alter(array &$form, FormStateInterface $form_state): void {
   $form['#validate'][] = 'news_notify_editor_validate_unique_category';
 }
 
 /**
  * Validate unique Category head on Editor nodes.
  */
-function news_notify_editor_validate_unique_category(array &$form, \Drupal\Core\Form\FormStateInterface $form_state): void {
+function news_notify_editor_validate_unique_category(array &$form, FormStateInterface $form_state): void {
   /** @var \Drupal\node\NodeInterface $node */
   $node = $form_state->getFormObject()->getEntity();
 
-  // Only validate for Editor content type.
   if ($node->bundle() !== 'editor') {
     return;
   }
@@ -96,12 +98,11 @@ function news_notify_editor_validate_unique_category(array &$form, \Drupal\Core\
     return;
   }
 
-  // Query for other Editors using the same category.
   $query = \Drupal::entityTypeManager()->getStorage('node')->getQuery()
     ->condition('type', 'editor')
-    ->condition('field_category_head', $category_target_id);
+    ->condition('field_category_head', $category_target_id)
+    ->accessCheck(FALSE);
 
-  // Exclude current node if editing.
   if (!$node->isNew()) {
     $query->condition('nid', $node->id(), '<>');
   }
@@ -116,5 +117,17 @@ function news_notify_editor_validate_unique_category(array &$form, \Drupal\Core\
         '@name' => $name,
       ])
     );
+  }
+}
+
+/**
+ * Implements hook_mail().
+ */
+function news_notify_mail($key, &$message, $params) {
+  switch ($key) {
+    case 'news_update':
+      $message['subject'] = $params['subject'] ?? 'News notification';
+      $message['body'][] = $params['message'] ?? 'No details available.';
+      break;
   }
 }
