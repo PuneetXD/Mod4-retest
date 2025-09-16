@@ -1,0 +1,5 @@
+name: About Us Page
+type: module
+description: Provides a dynamic About Us page with Leaders and Best Anchor.
+core_version_requirement: ^10 || ^11
+package: Custom

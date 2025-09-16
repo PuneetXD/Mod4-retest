@@ -1,0 +1,5 @@
+name: Old News Cleaner
+type: module
+description: Deletes News older than 6 months and emails all Editors.
+core_version_requirement: ^10 || ^11
+package: Custom

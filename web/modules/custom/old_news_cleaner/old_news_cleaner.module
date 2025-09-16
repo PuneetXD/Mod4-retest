@@ -1,0 +1,114 @@
+<?php
+
+/**
+ * @file
+ */
+
+use Drupal\node\NodeInterface;
+
+/**
+ * @file
+ * Old News Cleaner module.
+ *
+ * Deletes News older than 6 months and emails all Editors + Admin.
+ */
+
+/**
+ * Implements hook_cron().
+ */
+function old_news_cleaner_cron(): void {
+  $storage = \Drupal::entityTypeManager()->getStorage('node');
+  $six_months_ago = strtotime('-6 months');
+
+  // Query for old News.
+  $nids = $storage->getQuery()
+    ->condition('type', 'news')
+    ->condition('created', $six_months_ago, '<')
+    ->accessCheck(FALSE)
+    ->execute();
+
+  if (empty($nids)) {
+    return;
+  }
+
+  $nodes = $storage->loadMultiple($nids);
+  $titles = [];
+
+  foreach ($nodes as $node) {
+    if ($node instanceof NodeInterface) {
+      $titles[] = $node->label();
+      $node->delete();
+    }
+  }
+
+  if (empty($titles)) {
+    return;
+  }
+
+  // Collect Editor emails.
+  $editor_nids = $storage->getQuery()
+    ->condition('type', 'editor')
+    ->accessCheck(FALSE)
+    ->execute();
+
+  $emails = [];
+
+  if (!empty($editor_nids)) {
+    $editor_nodes = $storage->loadMultiple($editor_nids);
+    foreach ($editor_nodes as $editor) {
+      if ($editor->hasField('field_email') && $editor->get('field_email')->value) {
+        $emails[] = $editor->get('field_email')->value;
+      }
+    }
+  }
+
+  // Always add site admin as fallback.
+  $admin_email = \Drupal::config('system.site')->get('mail');
+  if (!empty($admin_email)) {
+    $emails[] = $admin_email;
+  }
+
+  if (empty($emails)) {
+    \Drupal::logger('old_news_cleaner')->warning('No recipients found for old news deletion notice.');
+    return;
+  }
+
+  // Build subject + body.
+  $subject = 'Old News Deleted';
+  $body = "The following News older than 6 months were deleted:\n\n- " . implode("\n- ", $titles);
+
+  // Send mails.
+  foreach ($emails as $email) {
+    \Drupal::logger('old_news_cleaner')->notice('Sending deletion mail to @mail', ['@mail' => $email]);
+
+    $result = \Drupal::service('plugin.manager.mail')->mail(
+      'old_news_cleaner',
+      'old_news_deleted',
+      $email,
+      \Drupal::languageManager()->getDefaultLanguage()->getId(),
+      ['subject' => $subject, 'message' => $body],
+      NULL,
+      TRUE
+    );
+
+    if (empty($result['result'])) {
+      \Drupal::logger('old_news_cleaner')->error('Failed to send deletion mail to @mail', ['@mail' => $email]);
+    }
+  }
+
+  \Drupal::logger('old_news_cleaner')->notice('Deleted @count old News nodes.', [
+    '@count' => count($titles),
+  ]);
+}
+
+/**
+ * Implements hook_mail().
+ */
+function old_news_cleaner_mail($key, &$message, $params) {
+  switch ($key) {
+    case 'old_news_deleted':
+      $message['subject'] = $params['subject'] ?? 'Old News Deleted';
+      $message['body'][] = $params['message'] ?? 'No details available.';
+      break;
+  }
+}

@@ -1,0 +1,15 @@
+about_us_page.page:
+  path: '/about-us'
+  defaults:
+    _controller: '\Drupal\about_us_page\Controller\AboutUsController::render'
+    _title: 'About Us'
+  requirements:
+    _permission: 'access content'
+
+about_us_page.settings:
+  path: '/admin/config/about-us'
+  defaults:
+    _form: '\Drupal\about_us_page\Form\AboutUsSettingsForm'
+    _title: 'About Us Settings'
+  requirements:
+    _permission: 'administer site configuration'

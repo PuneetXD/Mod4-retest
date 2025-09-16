@@ -1,0 +1,5 @@
+name: News Notify
+type: module
+description: Sends email to the site admin whenever a News node is created or updated.
+core_version_requirement: ^10 || ^11
+package: Custom
